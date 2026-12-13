@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Audio Streamer
 // @namespace    https://github.com/TVTIT/cs2-live-subtitle/raw/refs/heads/main/userscript-ytb-audio-streamer.user.js
-// @version      1.0.2
+// @version      1.0.3
 // @updateURL    https://github.com/TVTIT/cs2-live-subtitle/raw/refs/heads/main/userscript-ytb-audio-streamer.user.js
 // @downloadURL  https://github.com/TVTIT/cs2-live-subtitle/raw/refs/heads/main/userscript-ytb-audio-streamer.user.js
 // @description  Bắt âm thanh trực tiếp từ video YouTube (16kHz Mono Float32LE) bằng Web Audio API và gửi qua WebSocket cục bộ sang script Python sherpa-onnx.
@@ -21,6 +21,7 @@
   const CHUNK_SAMPLES = Math.round((TARGET_SAMPLE_RATE * CHUNK_MS) / 1000); // 1600 mẫu
   const DEFAULT_WS_URL = "ws://127.0.0.1:8765";
   const MAX_SUBTITLE_LINES = 3;
+  const SUBTITLE_IDLE_MS = 3000;
 
   const getStored = (key, fallback) =>
     typeof GM_getValue === "function" ? GM_getValue(key, fallback) : fallback;
@@ -46,6 +47,8 @@
   // Bộ đệm hiển thị phụ đề EN & VI (giữ các câu đã chốt và câu đang nói dở)
   const enState = { history: [], partial: "" };
   const viState = { history: [], partial: "" };
+  let subtitleIdleTimer = null;
+  let subtitlesIdle = false;
 
   // Web Audio state
   let audioCtx = null;
@@ -176,7 +179,7 @@
   function renderSubtitles() {
     if (!overlayBox || !enLineEl || !viLineEl) return;
 
-    if (!shouldShowInPlayerOverlay()) {
+    if (!shouldShowInPlayerOverlay() || subtitlesIdle) {
       overlayBox.style.display = "none";
       return;
     }
@@ -375,7 +378,10 @@
     renderSubtitles();
   }
 
-  function resetSubtitleBuffers() {
+  function resetSubtitleBuffers(isIdle = false) {
+    clearTimeout(subtitleIdleTimer);
+    subtitleIdleTimer = null;
+    subtitlesIdle = isIdle;
     enState.history.length = 0;
     enState.partial = "";
     viState.history.length = 0;
@@ -428,6 +434,9 @@
       } else {
         target.partial = text;
       }
+      subtitlesIdle = false;
+      clearTimeout(subtitleIdleTimer);
+      subtitleIdleTimer = setTimeout(() => resetSubtitleBuffers(true), SUBTITLE_IDLE_MS);
       renderSubtitles();
     }
   }
@@ -606,9 +615,7 @@
       } catch (_) {}
       ws = null;
     }
-    if (overlayBox) {
-      overlayBox.style.display = "none";
-    }
+    resetSubtitleBuffers();
     updateButtonUI("disconnected");
     showToast("Đã dừng phụ đề AI");
   }
