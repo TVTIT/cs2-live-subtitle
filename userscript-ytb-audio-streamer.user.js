@@ -1,7 +1,9 @@
 // ==UserScript==
 // @name         YouTube Audio Streamer
 // @namespace    https://github.com/TVTIT/cs2-live-subtitle/raw/refs/heads/main/userscript-ytb-audio-streamer.user.js
-// @version      1.0.1
+// @version      1.0.2
+// @updateURL    https://github.com/TVTIT/cs2-live-subtitle/raw/refs/heads/main/userscript-ytb-audio-streamer.user.js
+// @downloadURL  https://github.com/TVTIT/cs2-live-subtitle/raw/refs/heads/main/userscript-ytb-audio-streamer.user.js
 // @description  Bắt âm thanh trực tiếp từ video YouTube (16kHz Mono Float32LE) bằng Web Audio API và gửi qua WebSocket cục bộ sang script Python sherpa-onnx.
 // @match        https://www.youtube.com/*
 // @match        https://m.youtube.com/*
@@ -18,6 +20,7 @@
   const CHUNK_MS = 100;
   const CHUNK_SAMPLES = Math.round((TARGET_SAMPLE_RATE * CHUNK_MS) / 1000); // 1600 mẫu
   const DEFAULT_WS_URL = "ws://127.0.0.1:8765";
+  const MAX_SUBTITLE_LINES = 3;
 
   const getStored = (key, fallback) =>
     typeof GM_getValue === "function" ? GM_getValue(key, fallback) : fallback;
@@ -40,9 +43,9 @@
   let serverDisplayMode = "userscript"; // "userscript" | "window" | "both"
   let serverEnableVI = true;
 
-  // Bộ đệm hiển thị phụ đề EN & VI (giữ câu chốt gần nhất + câu đang nói dở)
-  const enState = { lastFinal: "", partial: "" };
-  const viState = { lastFinal: "", partial: "" };
+  // Bộ đệm hiển thị phụ đề EN & VI (giữ các câu đã chốt và câu đang nói dở)
+  const enState = { history: [], partial: "" };
+  const viState = { history: [], partial: "" };
 
   // Web Audio state
   let audioCtx = null;
@@ -179,22 +182,22 @@
     }
     overlayBox.style.display = "flex";
 
-    const enText = enState.partial || enState.lastFinal;
-    const viText = viState.partial || viState.lastFinal;
+    const enText = [...enState.history, enState.partial].filter(Boolean).join("\n");
+    const viText = [...viState.history, viState.partial].filter(Boolean).join("\n");
 
     if (showEN && enText) {
-      enLineEl.textContent = enText;
-      enLineEl.style.display = "block";
+      enLineEl.firstElementChild.textContent = enText;
+      enLineEl.style.display = "flex";
     } else if (showEN && !viText) {
-      enLineEl.textContent = "Đang nghe phụ đề tiếng Anh...";
-      enLineEl.style.display = "block";
+      enLineEl.firstElementChild.textContent = "Đang nghe phụ đề tiếng Anh...";
+      enLineEl.style.display = "flex";
     } else {
       enLineEl.style.display = "none";
     }
 
     if (serverEnableVI && showVI && viText) {
-      viLineEl.textContent = viText;
-      viLineEl.style.display = "block";
+      viLineEl.firstElementChild.textContent = viText;
+      viLineEl.style.display = "flex";
     } else {
       viLineEl.style.display = "none";
     }
@@ -312,8 +315,19 @@
       });
 
       overlayBox.appendChild(overlayToolbar);
-      overlayBox.appendChild(enLineEl);
-      overlayBox.appendChild(viLineEl);
+      for (const lineEl of [enLineEl, viLineEl]) {
+        // Neo văn bản ở đáy để giữ ba dòng mới nhất, kể cả khi chữ tự xuống dòng.
+        Object.assign(lineEl.style, {
+          flexDirection: "column-reverse",
+          maxHeight: `${MAX_SUBTITLE_LINES}lh`,
+          overflow: "hidden",
+          whiteSpace: "pre-line",
+        });
+        const textEl = document.createElement("div");
+        textEl.style.flexShrink = "0";
+        lineEl.appendChild(textEl);
+        overlayBox.appendChild(lineEl);
+      }
 
       overlayBox.addEventListener("mouseenter", () => {
         if (overlayToolbar) overlayToolbar.style.opacity = "1";
@@ -362,9 +376,9 @@
   }
 
   function resetSubtitleBuffers() {
-    enState.lastFinal = "";
+    enState.history.length = 0;
     enState.partial = "";
-    viState.lastFinal = "";
+    viState.history.length = 0;
     viState.partial = "";
     renderSubtitles();
   }
@@ -408,7 +422,8 @@
       if (!text) return;
       const target = msg.lang === "vi" ? viState : enState;
       if (msg.is_final) {
-        target.lastFinal = text;
+        target.history.push(text);
+        if (target.history.length > MAX_SUBTITLE_LINES) target.history.shift();
         target.partial = "";
       } else {
         target.partial = text;
